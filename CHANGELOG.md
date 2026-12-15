@@ -1,5 +1,9 @@
 # Registro de cambios
 
+## [1.1.1] - 2026-12-15
+
+* Se corrigió la limpieza en modo API para devolver HTTP 204 sin cuerpo ni redirección al vaciar el archivo. Los errores de autenticación y validación se solicitan en JSON incluso si el cliente omite la cabecera `Accept`.
+
 ## [1.1.0] - 2026-12-15
 
 * Se admite Laravel 13 con PHP 8.3 o superior y se mantiene la compatibilidad con Laravel 10, 11 y 12.

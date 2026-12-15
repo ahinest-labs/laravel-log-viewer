@@ -111,22 +111,28 @@ class LogViewerController extends Controller
      * - Configuración del paquete.
      * - ClearLogAction.
      *
-     * Tras una limpieza exitosa se redirige al visor
-     * principal mostrando un mensaje de estado.
+     * La API responde con HTTP 204 tras una limpieza exitosa.
+     * Blade e Inertia redirigen al visor con un mensaje de estado.
      *
      * @param ClearLogRequest $request
      * @param ClearLogAction $action
      *
-     * @return \Illuminate\Http\RedirectResponse
+     * @return \Illuminate\Http\Response|\Illuminate\Http\RedirectResponse
      */
     public function clear(
         ClearLogRequest $request,
         ClearLogAction $action
     ) {
 
-        $action->handle(
+        $cleared = $action->handle(
             $request->validated('log')
         );
+
+        if (config('logviewer.ui') === 'api') {
+            abort_unless($cleared, 500, 'No se pudo limpiar el log.');
+
+            return response()->noContent();
+        }
 
         return Redirect::route('log.index')->with(
             'status',

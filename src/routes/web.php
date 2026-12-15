@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use Ahinest\LogViewer\Http\Controllers\LogViewerController;
+use Ahinest\LogViewer\Http\Middleware\ExpectJsonForApiClear;
 
 /*
 |--------------------------------------------------------------------------
@@ -46,9 +47,10 @@ Route::prefix(config('logviewer.route'))
             )->name('log.index');
         });
 
-        Route::middleware(
-            config('logviewer.middleware_clear')
-        )->group(function () {
+        Route::middleware([
+            ExpectJsonForApiClear::class,
+            ...(array) config('logviewer.middleware_clear'),
+        ])->group(function () {
 
             /**
              * Rutas administrativas.

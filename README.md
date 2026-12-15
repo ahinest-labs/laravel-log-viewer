@@ -330,6 +330,11 @@ Parámetros:
 }
 ```
 
+Con `ui = api`, una limpieza satisfactoria devuelve `204 No Content`, sin cuerpo ni cabecera `Location`.
+La validación devuelve `422` si el archivo no existe. Si la limpieza está deshabilitada o el archivo no está en `clearable_logs`, la respuesta es `403`.
+
+Con Blade e Inertia, el visor redirige a `log.index` y conserva el mensaje de estado en la sesión.
+
 ---
 
 ## Filtros disponibles

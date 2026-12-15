@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use Ahinest\LogViewer\Actions\ClearLogAction;
 use Ahinest\LogViewer\Actions\ReadLogsAction;
 use Ahinest\LogViewer\DTOs\LogFilters;
 use Ahinest\LogViewer\LogViewerServiceProvider;
@@ -141,7 +142,10 @@ class LogViewerTest extends TestCase
     {
         config(['logviewer.allow_clear' => true]);
         $this->getJson('/logs/log-viewer')->assertUnauthorized();
-        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])->assertUnauthorized();
+        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])
+            ->assertUnauthorized()->assertHeaderMissing('Location');
+        $this->delete('/logs/clear', ['log' => 'laravel.log'])
+            ->assertUnauthorized()->assertHeaderMissing('Location');
         $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
     }
 
@@ -157,7 +161,8 @@ class LogViewerTest extends TestCase
         Gate::define('clear-logs', fn () => false);
         $this->actingAs(new GenericUser(['id' => 1]));
         $this->getJson('/logs/log-viewer')->assertOk();
-        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])->assertForbidden();
+        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])
+            ->assertForbidden()->assertHeaderMissing('Location');
         $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
     }
 
@@ -178,21 +183,93 @@ class LogViewerTest extends TestCase
     public function test_clearing_requires_explicit_enablement_and_an_allowed_file(): void
     {
         $this->actingAs(new GenericUser(['id' => 1]));
-        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])->assertForbidden();
+        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])
+            ->assertForbidden()->assertHeaderMissing('Location');
         config(['logviewer.allow_clear' => true, 'logviewer.clearable_logs' => []]);
-        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])->assertForbidden();
+        $this->deleteJson('/logs/clear', ['log' => 'laravel.log'])
+            ->assertForbidden()->assertHeaderMissing('Location');
         $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
     }
 
-    public function test_clearing_truncates_only_the_authorized_file(): void
+    public static function webInterfaces(): array
+    {
+        return [['blade'], ['inertia']];
+    }
+
+    #[DataProvider('webInterfaces')]
+    public function test_web_clear_redirects_with_the_status_message(string $ui): void
     {
         file_put_contents(storage_path('logs/other.log'), 'Conservar');
-        config(['logviewer.allow_clear' => true]);
+        config(['logviewer.ui' => $ui, 'logviewer.allow_clear' => true]);
         $this->actingAs(new GenericUser(['id' => 1]))
             ->delete('/logs/clear', ['log' => 'laravel.log'])
             ->assertRedirect(route('log.index'))
             ->assertSessionHas('status', 'Log limpiado correctamente.');
         $this->assertSame('', file_get_contents(storage_path('logs/laravel.log')));
         $this->assertSame('Conservar', file_get_contents(storage_path('logs/other.log')));
+    }
+
+    public function test_web_clear_keeps_validation_errors_in_the_session(): void
+    {
+        config(['logviewer.ui' => 'blade', 'logviewer.allow_clear' => true]);
+        $this->actingAs(new GenericUser(['id' => 1]))
+            ->from('/logs/log-viewer')
+            ->delete('/logs/clear', ['log' => 'missing.log'])
+            ->assertRedirect('/logs/log-viewer')->assertSessionHasErrors('log');
+    }
+
+    public function test_api_clear_returns_no_content_without_redirecting(): void
+    {
+        config(['logviewer.allow_clear' => true]);
+        $this->actingAs(new GenericUser(['id' => 1]))
+            ->deleteJson('/logs/clear', ['log' => 'laravel.log'])
+            ->assertNoContent()
+            ->assertHeaderMissing('Location')
+            ->assertSessionMissing('status');
+        $this->assertSame('', file_get_contents(storage_path('logs/laravel.log')));
+    }
+
+    public function test_api_clear_respects_custom_names_without_a_json_accept_header(): void
+    {
+        $name = 'payments-2026-12-15.log';
+        file_put_contents(storage_path('logs/'.$name), self::SAMPLE);
+        config(['logviewer.allow_clear' => true, 'logviewer.clearable_logs' => [$name]]);
+        $this->actingAs(new GenericUser(['id' => 1]));
+
+        $this->delete('/logs/clear', ['log' => 'laravel.log'])
+            ->assertForbidden()->assertHeaderMissing('Location');
+        $this->delete('/logs/clear', ['log' => $name])
+            ->assertNoContent()->assertHeaderMissing('Location');
+
+        $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
+        $this->assertSame('', file_get_contents(storage_path('logs/'.$name)));
+        $this->getJson('/logs/log-viewer?log='.$name)->assertOk()
+            ->assertJsonPath('logs', [])
+            ->assertJsonPath('selectedLog', $name)
+            ->assertJsonPath('currentFilters.log', $name)
+            ->assertJsonCount(2, 'availableLogs');
+    }
+
+    public function test_api_clear_rejects_a_missing_file_without_redirecting(): void
+    {
+        config(['logviewer.allow_clear' => true, 'logviewer.clearable_logs' => ['missing.log']]);
+        $this->actingAs(new GenericUser(['id' => 1]))
+            ->delete('/logs/clear', ['log' => 'missing.log'])
+            ->assertUnprocessable()->assertJsonValidationErrors('log')->assertHeaderMissing('Location');
+        $this->assertFileDoesNotExist(storage_path('logs/missing.log'));
+        $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
+    }
+
+    public function test_api_clear_does_not_report_success_when_the_write_fails(): void
+    {
+        config(['logviewer.allow_clear' => true]);
+        $action = $this->createStub(ClearLogAction::class);
+        $action->method('handle')->willReturn(false);
+        $this->app->instance(ClearLogAction::class, $action);
+
+        $this->actingAs(new GenericUser(['id' => 1]))
+            ->deleteJson('/logs/clear', ['log' => 'laravel.log'])
+            ->assertStatus(500)->assertHeaderMissing('Location');
+        $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
     }
 }
