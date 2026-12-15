@@ -1,6 +1,6 @@
 # Laravel Log Viewer
 
-![Tests](https://github.com/J-E-L-E-Dev/laravel-log-viewer/actions/workflows/tests.yml/badge.svg)
+[![Pruebas](https://github.com/ahinest-labs/laravel-log-viewer/actions/workflows/tests.yml/badge.svg)](https://github.com/ahinest-labs/laravel-log-viewer/actions/workflows/tests.yml)
 
 Visualizador de logs para Laravel con soporte para Blade, Inertia y API.
 
@@ -37,23 +37,32 @@ Permite inspeccionar archivos de log, filtrar registros, visualizar excepciones 
 * Compatible con Spatie Laravel Permission.
 * Detección de contexto JSON.
 * Detección de excepciones.
-* Soporte para logs multilinea.
+* Soporte para logs multilínea.
 
 ---
 
 ## Requisitos
 
-* PHP 8.1+
-* Laravel 10.x
-* Laravel 11.x
-* Laravel 12.x
+| Laravel | PHP mínimo | PHP en CI | PHPUnit en CI |
+| --- | --- | --- | --- |
+| 10.x | 8.1 | 8.1, 8.2, 8.3 | 10.5 |
+| 11.x | 8.2 | 8.2, 8.3, 8.4 | 11.5 |
+| 12.x | 8.2 | 8.2, 8.3, 8.4, 8.5 | 11.5 |
+| 13.x | 8.3 | 8.3, 8.4, 8.5 | 12.5 |
+
+Composer aplica el mínimo de PHP de cada versión de [Laravel](https://laravel.com/docs/13.x/releases#support-policy).
+[PHPUnit](https://phpunit.de/supported-versions.html) y Testbench solo se requieren para desarrollar el paquete.
+La interfaz Inertia requiere `inertiajs/inertia-laravel` en la aplicación.
+
+Laravel 10 y 11 ya no reciben parches de seguridad. Composer puede bloquear su instalación.
+Solo los trabajos de CI para esas versiones permiten resolver las dependencias afectadas en versiones concretas y conservan los avisos de auditoría.
 
 ---
 
 ## Instalación
 
 ```bash
-composer require edwinylil1/laravel-log-viewer
+composer require ahinest/laravel-log-viewer
 ```
 
 Publicar configuración:
@@ -452,6 +461,17 @@ El paquete está organizado utilizando:
 | LogEntry            | DTO de registros                 |
 
 ---
+
+## Pruebas del paquete
+
+Desde la raíz del repositorio, con PHP 8.3 y Laravel 13, ejecuta
+
+```bash
+composer install
+php vendor/bin/phpunit tests
+```
+
+Las pruebas usan un directorio temporal por caso y caché en memoria. Comprueban la lectura, los filtros, las tres interfaces, los permisos y la limpieza sin utilizar los logs de la aplicación.
 
 ## Roadmap
 

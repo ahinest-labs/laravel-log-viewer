@@ -1,37 +1,27 @@
-# Changelog
+# Registro de cambios
 
-All notable changes to this project will be documented in this file.
+## [1.1.0] - 2026-12-15
+
+* Se admite Laravel 13 con PHP 8.3 o superior y se mantiene la compatibilidad con Laravel 10, 11 y 12.
+* Se agregaron pruebas con archivos temporales para lectura, filtros, registros multilínea, listado, validación de rutas de archivo, autorización y limpieza.
+* GitHub Actions ejecuta PHPUnit con las combinaciones de Laravel y PHP indicadas en el [README](README.md#requisitos).
+* Se corrigieron el comando de instalación y el enlace a las pruebas.
 
 ## [1.0.0] - 2026-06-13
 
-### Added
+### Funcionalidades
 
-* Laravel 10 support.
-* Laravel 11 support.
-* Laravel 12 support.
-* Blade renderer.
-* Inertia renderer.
-* API renderer.
-* Log file parser.
-* Multiple log file support.
-* Log file selector.
-* Log filtering by level.
-* Log filtering by channel.
-* Log filtering by date.
-* Log filtering by exception presence.
-* JSON context detection.
-* Exception detection.
-* Configurable middleware.
-* Log clearing support.
-* Configurable clear permissions.
-* Support for Spatie Laravel Permission.
-* Publishable configuration.
-* Publishable Blade views.
-* Publishable Vue/Inertia components.
-* Automatic package discovery.
+* Compatibilidad con Laravel 10, 11 y 12 y descubrimiento automático del paquete.
+* Visualización con Blade, Inertia y API.
+* Lectura y selección de múltiples archivos de log.
+* Filtros por nivel, canal, fecha y presencia de excepciones.
+* Detección de contexto JSON y excepciones.
+* Middleware configurable y compatibilidad con Spatie Laravel Permission.
+* Limpieza de logs con permisos configurables.
+* Publicación de configuración, vistas Blade y componentes Vue/Inertia.
 
-### Security
+### Seguridad
 
-* Log file access validation.
-* Log clearing whitelist.
-* Middleware-based route protection.
+* Validación de acceso a los archivos de log.
+* Lista de archivos autorizados para limpieza.
+* Protección de rutas con middleware.
