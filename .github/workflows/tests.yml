@@ -6,22 +6,60 @@ on:
 
 jobs:
   validation:
-
+    name: Laravel ${{ matrix.laravel }} / PHP ${{ matrix.php }} / PHPUnit ${{ matrix.phpunit }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { laravel: 10, php: '8.1', phpunit: 10 }
+          - { laravel: 10, php: '8.2', phpunit: 10 }
+          - { laravel: 10, php: '8.3', phpunit: 10 }
+          - { laravel: 11, php: '8.2', phpunit: 11 }
+          - { laravel: 11, php: '8.3', phpunit: 11 }
+          - { laravel: 11, php: '8.4', phpunit: 11 }
+          - { laravel: 12, php: '8.2', phpunit: 11 }
+          - { laravel: 12, php: '8.3', phpunit: 11 }
+          - { laravel: 12, php: '8.4', phpunit: 11 }
+          - { laravel: 12, php: '8.5', phpunit: 11 }
+          - { laravel: 13, php: '8.3', phpunit: 12 }
+          - { laravel: 13, php: '8.4', phpunit: 12 }
+          - { laravel: 13, php: '8.5', phpunit: 12 }
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: 8.3
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
 
-      - name: Validate composer
+      - name: Validar composer.json
         run: composer validate --strict
 
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-interaction
+      # Solo en los entornos antiguos de CI. La auditoría conserva los avisos.
+      - name: Permitir Laravel 10 y Carbon 2 para las pruebas
+        if: matrix.laravel == 10
+        run: >-
+          composer config --json policy.advisories.ignore
+          '{"laravel/framework":{"constraint":"10.50.5","on-audit":false},
+          "nesbot/carbon":{"constraint":"2.73.0","on-audit":false}}'
 
-      - name: Check PHP syntax
+      - name: Permitir Laravel 11 para las pruebas
+        if: matrix.laravel == 11
+        run: >-
+          composer config --json policy.advisories.ignore
+          '{"laravel/framework":{"constraint":"11.57.2","on-audit":false}}'
+
+      - name: Instalar las versiones de la matriz
         run: |
-          find src -name "*.php" -print0 | xargs -0 -n1 php -l
+          composer update --prefer-dist --no-interaction --no-progress \
+            --with "laravel/framework:${{ matrix.laravel }}.*" \
+            --with "phpunit/phpunit:${{ matrix.phpunit }}.*"
+
+      - name: Verificar la sintaxis PHP
+        run: find src config tests -name "*.php" -print0 | xargs -0 -n1 php -l
+
+      - name: Ejecutar las pruebas
+        run: php vendor/bin/phpunit tests
