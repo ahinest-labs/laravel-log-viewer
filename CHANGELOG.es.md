@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | [Español](CHANGELOG.es.md)
 
+## [1.1.2] - 2026-12-17
+
+### Correcciones
+
+- `LogFileService::path()` conserva la posibilidad de construir una ruta para un nombre válido antes de que exista el log.
+- El visor devuelve una lista vacía si falta el directorio de logs o no se puede leer y descarta las lecturas interrumpidas por rotación.
+
+### Seguridad
+
+- La lectura y la limpieza vuelven a validar los archivos regulares dentro del directorio real de logs. Los listados obsoletos, los enlaces externos y los enlaces físicos múltiples no autorizan el acceso. La limpieza de enlaces simbólicos internos requiere ambos nombres en `clearable_logs`.
+- La limpieza comprueba el archivo abierto antes de truncarlo. Requiere permisos de lectura y escritura y nunca crea archivos inexistentes.
+- Las excepciones de CI de Laravel 10 y 11 se limitan a identificadores de avisos concretos. La CI verifica las versiones instaladas y los requisitos de plataforma y falla si se omiten pruebas.
+
 ## [1.1.1] - 2026-12-15
 
 ### Correcciones

@@ -69,7 +69,9 @@ class ClearLogRequest extends FormRequest
 
             'log' => [
 
+                'bail',
                 'required',
+                'string',
 
                 Rule::in(
                     app(LogFileService::class)

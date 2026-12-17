@@ -38,19 +38,59 @@ jobs:
       - name: Validar composer.json
         run: composer validate --strict
 
-      # Solo en los entornos antiguos de CI. La auditoría conserva los avisos.
-      - name: Permitir Laravel 10 y Carbon 2 para las pruebas
+      # Ahinest Labs mantiene estas excepciones solo para probar ramas sin soporte.
+      # Pueden instalarse versiones vulnerables. Retirar al disponer de una
+      # resolución corregida o al dejar de probar la rama. Conservar los avisos.
+      - name: Permitir avisos conocidos de Laravel 10.50.5 y 11.57.2
+        if: matrix.laravel == 10 || matrix.laravel == 11
+        run: >-
+          composer config --json policy.advisories.ignore-id
+          '{
+            "PKSA-t3j2-z489-s8s7": {"on-audit": false},
+            "PKSA-3hwq-8887-7jyg": {"on-audit": false},
+            "PKSA-5dj2-fd25-jhbd": {"on-audit": false},
+            "PKSA-wc5q-4dzj-9kcd": {"on-audit": false},
+            "PKSA-xdzw-wz88-g4fr": {"on-audit": false},
+            "PKSA-h3t8-9js4-fnmt": {"on-audit": false},
+            "PKSA-8xww-thk8-8pd2": {"on-audit": false},
+            "PKSA-72qz-99bg-gc1h": {"on-audit": false},
+            "PKSA-9k58-88tz-n56v": {"on-audit": false},
+            "PKSA-7567-ypy7-f3yn": {"on-audit": false},
+            "PKSA-sgm8-1xcp-bj7c": {"on-audit": false},
+            "PKSA-ckqv-7yzv-gvdp": {"on-audit": false},
+            "PKSA-sr9t-nhyt-2gqs": {"on-audit": false},
+            "PKSA-16fm-tg19-kz9f": {"on-audit": false},
+            "PKSA-4zx3-v5y3-4kd2": {"on-audit": false},
+            "PKSA-c3qv-pyjx-rn63": {"on-audit": false},
+            "PKSA-zqv1-wb2k-m778": {"on-audit": false},
+            "PKSA-nrwf-drgv-dtyn": {"on-audit": false},
+            "PKSA-3x2y-3rbt-8qtd": {"on-audit": false},
+            "PKSA-zz6c-99qn-3hnd": {"on-audit": false},
+            "PKSA-2jm5-zg8t-gmsk": {"on-audit": false},
+            "PKSA-qvhs-ry2j-51w5": {"on-audit": false},
+            "PKSA-nbbk-znnv-3y2b": {"on-audit": false},
+            "PKSA-ttj4-387d-f4dg": {"on-audit": false},
+            "PKSA-z7tc-rpn4-1cc2": {"on-audit": false},
+            "PKSA-6gnv-zb3x-x4nv": {"on-audit": false},
+            "PKSA-xggw-63vc-6cjz": {"on-audit": false},
+            "PKSA-yxbx-3c9s-cjt9": {"on-audit": false},
+            "PKSA-273f-gxck-7gpy": {"on-audit": false},
+            "PKSA-d5tc-s1qs-h781": {"on-audit": false},
+            "PKSA-7fhc-d1t3-wccc": {"on-audit": false},
+            "PKSA-4wqj-2k6d-zyg3": {"on-audit": false},
+            "PKSA-gzfy-jkc7-87gz": {"on-audit": false},
+            "PKSA-m5cs-t1y6-qpcs": {"on-audit": false},
+            "PKSA-mdq4-51ck-6kdq": {"on-audit": false}
+          }'
+
+      - name: Permitir avisos conocidos de Carbon 2.73.0 solo en Laravel 10
         if: matrix.laravel == 10
         run: >-
-          composer config --json policy.advisories.ignore
-          '{"laravel/framework":{"constraint":"10.50.5","on-audit":false},
-          "nesbot/carbon":{"constraint":"2.73.0","on-audit":false}}'
-
-      - name: Permitir Laravel 11 para las pruebas
-        if: matrix.laravel == 11
-        run: >-
-          composer config --json policy.advisories.ignore
-          '{"laravel/framework":{"constraint":"11.57.2","on-audit":false}}'
+          composer config --json --merge policy.advisories.ignore-id
+          '{
+            "PKSA-f7y1-63y2-26n7": {"on-audit": false},
+            "PKSA-4m8w-st5d-6d84": {"on-audit": false}
+          }'
 
       - name: Instalar las versiones de la matriz
         run: |
@@ -58,8 +98,28 @@ jobs:
             --with "laravel/framework:${{ matrix.laravel }}.*" \
             --with "phpunit/phpunit:${{ matrix.phpunit }}.*"
 
+      - name: Verificar plataforma y versiones instaladas
+        run: |
+          composer check-platform-reqs
+          php -r '
+            require "vendor/autoload.php";
+            $laravel = (int) $argv[2];
+            $versions = [
+                "php" => [PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION, $argv[1]],
+                "laravel/framework" => [Illuminate\Foundation\Application::VERSION, $laravel],
+                "phpunit/phpunit" => [PHPUnit\Runner\Version::id(), $argv[3]],
+                "orchestra/testbench" => [Composer\InstalledVersions::getPrettyVersion("orchestra/testbench"), $laravel - 2],
+            ];
+            foreach ($versions as $package => [$installed, $expected]) {
+                echo "$package $installed", PHP_EOL;
+                if ($package === "php" ? $installed !== $expected : !str_starts_with(ltrim($installed, "v"), "$expected.")) {
+                    exit(1);
+                }
+            }
+          ' "${{ matrix.php }}" "${{ matrix.laravel }}" "${{ matrix.phpunit }}"
+
       - name: Verificar la sintaxis PHP
         run: find src config tests -name "*.php" -print0 | xargs -0 -n1 php -l
 
       - name: Ejecutar las pruebas
-        run: php vendor/bin/phpunit tests
+        run: php vendor/bin/phpunit --fail-on-skipped tests

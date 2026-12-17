@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | [Español](CHANGELOG.es.md)
 
+## [1.1.2] - 2026-12-17
+
+### Fixed
+
+- `LogFileService::path()` retains the ability to build a path for a valid filename before the log exists.
+- The viewer returns an empty list when the log directory is missing or unreadable and discards reads interrupted by rotation.
+
+### Security
+
+- Reading and clearing now revalidate regular log files inside the resolved log directory. Stale listings, external links and multiple hard links cannot authorize access. Internal symbolic links require both names in `clearable_logs` for clearing.
+- Clearing checks the open file before truncating it. It requires read and write access and never creates missing files.
+- The Laravel 10 and 11 CI exceptions now cover specific advisory IDs. CI checks the installed versions and platform requirements and fails on skipped tests.
+
 ## [1.1.1] - 2026-12-15
 
 ### Fixed

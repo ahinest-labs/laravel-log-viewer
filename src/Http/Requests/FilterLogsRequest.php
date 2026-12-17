@@ -76,7 +76,9 @@ class FilterLogsRequest extends FormRequest
     {
         return [
             'log' => [
+                'bail',
                 'nullable',
+                'string',
                 Rule::in(
                     app(LogFileService::class)
                         ->allowed()
