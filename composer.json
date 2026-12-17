@@ -43,6 +43,11 @@
             ]
         }
     },
+    "archive": {
+        "exclude": [
+            "/AGENTS.md"
+        ]
+    },
     "minimum-stability": "stable",
     "prefer-stable": true
 }
