@@ -42,6 +42,10 @@ use Ahinest\LogViewer\DTOs\LogEntry;
  */
 class LogParserService
 {
+    public function __construct(private LogFileService $files = new LogFileService())
+    {
+    }
+
     /**
      * Expresión regular utilizada para detectar
      * el inicio de cada registro dentro del archivo.
@@ -83,11 +87,10 @@ class LogParserService
      */
     public function parse(string $path): array
     {
-        if (! file_exists($path)) {
+        $content = $this->files->read($path);
+        if ($content === '') {
             return [];
         }
-
-        $content = file_get_contents($path);
 
         preg_match_all(
             $this->pattern,

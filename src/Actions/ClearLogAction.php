@@ -13,7 +13,8 @@ use Ahinest\LogViewer\Services\LogFileService;
  * - Que la limpieza de logs esté habilitada.
  * - Que el archivo pertenezca a la lista de
  *   logs autorizados para limpieza.
- * - Que el archivo tenga permisos de escritura.
+ * - Que el archivo y su destino estén autorizados.
+ * - Que se pueda abrir para lectura y escritura.
  *
  * La acción conserva el archivo físico y
  * únicamente elimina su contenido.
@@ -55,8 +56,7 @@ class ClearLogAction
      * Nombre del archivo de log.
      *
      * @throws \RuntimeException
-     * Cuando el archivo no tiene permisos
-     * de escritura.
+     * Cuando el archivo no está disponible o cambia durante la apertura.
      *
      * @return bool
      * true si la operación fue exitosa.
@@ -79,20 +79,6 @@ class ClearLogAction
             abort(403);
         }
 
-        $path = $this->files->path($log);
-
-        if (! is_writable($path)) {
-
-            throw new \RuntimeException(
-                "El archivo no tiene permisos de escritura."
-            );
-        }
-
-        
-
-        return file_put_contents(
-            $path,
-            ''
-        ) !== false;
+        return $this->files->clear($log);
     }
 }

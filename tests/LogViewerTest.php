@@ -7,6 +7,7 @@ use Ahinest\LogViewer\Actions\ReadLogsAction;
 use Ahinest\LogViewer\DTOs\LogFilters;
 use Ahinest\LogViewer\LogViewerServiceProvider;
 use Ahinest\LogViewer\Services\LogFileService;
+use Ahinest\LogViewer\Services\LogParserService;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Gate;
@@ -69,6 +70,143 @@ class LogViewerTest extends TestCase
         $this->assertSame([], $reader->handle(new LogFilters(log: 'absent.log')));
         touch(storage_path('logs/empty.log'));
         $this->assertSame([], $reader->handle(new LogFilters(log: 'empty.log')));
+    }
+
+    public function test_path_preserves_valid_missing_names_without_authorizing_access(): void
+    {
+        $files = app(LogFileService::class);
+        $name = 'orders-2026-12-17.log';
+        $path = storage_path('logs/'.$name);
+        $this->assertSame($path, $files->path($name));
+        $this->assertRejectedLog($name);
+        $this->assertFileDoesNotExist($path);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $files->path('../missing.log');
+    }
+
+    public function test_missing_log_directory_gives_an_empty_viewer_without_creating_it(): void
+    {
+        unlink(storage_path('logs/laravel.log'));
+        rmdir(storage_path('logs'));
+        $this->assertSame(storage_path('logs/laravel.log'), app(LogFileService::class)->path('laravel.log'));
+        $this->actingAs(new GenericUser(['id' => 1]));
+        $this->getJson('/logs/log-viewer')->assertOk()->assertJsonPath('logs', [])->assertJsonPath('availableLogs', []);
+        $this->assertRejectedLog('laravel.log');
+        $this->assertDirectoryDoesNotExist(storage_path('logs'));
+    }
+
+    public function test_temporarily_inaccessible_log_directory_recovers_on_the_next_request(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
+            $this->markTestSkipped('La prueba requiere permisos POSIX sin privilegios de root.');
+        }
+
+        $this->actingAs(new GenericUser(['id' => 1]));
+        $directory = storage_path('logs');
+        chmod($directory, 0000);
+        try {
+            $this->getJson('/logs/log-viewer')->assertOk()->assertJsonPath('logs', [])->assertJsonPath('availableLogs', []);
+            $this->getJson('/logs/log-viewer?log=laravel.log')->assertUnprocessable();
+        } finally {
+            chmod($directory, 0700);
+        }
+
+        $this->getJson('/logs/log-viewer')->assertOk()->assertJsonPath('logs.0.message', 'Inicio');
+    }
+
+    public function test_single_and_daily_drivers_work_with_the_default_viewer_configuration(): void
+    {
+        $this->actingAs(new GenericUser(['id' => 1]));
+        foreach (['single' => 'orders', 'daily' => 'payments'] as $driver => $base) {
+            $logger = app('log')->build(['driver' => $driver, 'path' => storage_path("logs/$base.log")]);
+            $logger->info("From $driver");
+            $logger->getLogger()->close();
+
+            $names = glob(storage_path("logs/$base*.log"));
+            $this->assertCount(1, $names);
+            $name = basename($names[0]);
+            $this->assertMatchesRegularExpression(
+                $driver === 'daily' ? '/^payments-\d{4}-\d{2}-\d{2}\.log$/' : '/^orders\.log$/',
+                $name
+            );
+            $this->getJson('/logs/log-viewer?log='.$name.'&level=info')->assertOk()
+                ->assertJsonPath('selectedLog', $name)->assertJsonPath('logs.0.message', "From $driver");
+        }
+    }
+
+    public function test_rotation_during_open_discards_the_snapshot_and_reads_the_next_file(): void
+    {
+        $this->actingAs(new GenericUser(['id' => 1]));
+        $files = $this->rotatingFiles('[2026-12-17 09:00:00] local.INFO: Nuevo');
+        $this->app->instance(LogFileService::class, $files);
+
+        $this->getJson('/logs/log-viewer')->assertOk()->assertJsonPath('logs', []);
+        $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log.old')));
+        $this->getJson('/logs/log-viewer')->assertOk()->assertJsonPath('logs.0.message', 'Nuevo');
+    }
+
+    public function test_rotation_gap_before_open_does_not_create_the_missing_file(): void
+    {
+        $files = $this->rotatingFiles(null);
+
+        $path = $files->path('laravel.log');
+        $this->assertSame('', $files->read($path));
+        $this->assertFileDoesNotExist($path);
+        $this->assertSame(self::SAMPLE, file_get_contents($path.'.old'));
+    }
+
+    public function test_replacement_during_clear_never_truncates_either_file(): void
+    {
+        $files = $this->rotatingFiles('Conservar');
+
+        config(['logviewer.allow_clear' => true]);
+        $this->expectException(\RuntimeException::class);
+        try {
+            $files->clear('laravel.log');
+        } finally {
+            $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log.old')));
+            $this->assertSame('Conservar', file_get_contents(storage_path('logs/laravel.log')));
+        }
+    }
+
+    public function test_open_failure_on_an_unchanged_file_is_not_treated_as_rotation(): void
+    {
+        $files = new class extends LogFileService {
+            protected function openStream(string $path, string $mode)
+            {
+                throw new \ErrorException('Acceso denegado');
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('No se pudo abrir el log.');
+        $files->read($files->path('laravel.log'));
+    }
+
+    /** Simula una única rotación entre la resolución de la ruta y la apertura. */
+    private function rotatingFiles(?string $replacement): LogFileService
+    {
+        return new class ($replacement) extends LogFileService {
+            private bool $rotated = false;
+
+            public function __construct(private ?string $replacement)
+            {
+            }
+
+            protected function openStream(string $path, string $mode)
+            {
+                if (!$this->rotated) {
+                    $this->rotated = true;
+                    rename($path, $path.'.old');
+                    if ($this->replacement !== null) {
+                        file_put_contents($path, $this->replacement);
+                    }
+                }
+
+                return parent::openStream($path, $mode);
+            }
+        };
     }
 
     public function test_lists_only_logs_with_default_first_and_file_metadata(): void
@@ -271,5 +409,199 @@ class LogViewerTest extends TestCase
             ->deleteJson('/logs/clear', ['log' => 'laravel.log'])
             ->assertStatus(500)->assertHeaderMissing('Location');
         $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
+    }
+
+    public function test_direct_calls_reject_paths_and_invalid_names_even_if_configured(): void
+    {
+        $external = storage_path('outside.log');
+        file_put_contents($external, self::SAMPLE);
+        $this->assertSame([], app(LogParserService::class)->parse($external));
+
+        $names = [
+            '../outside.log', '..\\outside.log', $external, 'C:\\private.log', 'dir/name.log',
+            'file:stream.log', "bad\0.log", 'bad.txt', '.log', '.private.log', '',
+        ];
+        foreach ($names as $name) {
+            $this->assertFalse(app(LogFileService::class)->exists($name));
+            $this->assertSame([], app(ReadLogsAction::class)->handle(new LogFilters(log: $name)));
+            $this->assertCannotClear($name);
+        }
+
+        config(['logviewer.default_log' => '../outside.log']);
+        $this->assertSame([], app(ReadLogsAction::class)->handle(new LogFilters()));
+        $this->assertSame(self::SAMPLE, file_get_contents($external));
+    }
+
+    public function test_non_string_log_names_fail_validation_without_clearing(): void
+    {
+        config(['logviewer.allow_clear' => true]);
+        $this->actingAs(new GenericUser(['id' => 1]));
+        $this->getJson('/logs/log-viewer?log[]=laravel.log')
+            ->assertUnprocessable()->assertJsonValidationErrors('log');
+        $this->deleteJson('/logs/clear', ['log' => ['laravel.log']])
+            ->assertUnprocessable()->assertJsonValidationErrors('log');
+        $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
+    }
+
+    public function test_directory_and_deleted_log_are_rejected_after_listing(): void
+    {
+        $files = app(LogFileService::class);
+        $this->assertSame(['laravel.log'], $files->allowed());
+        cache()->put('logviewer.allowed_logs', ['laravel.log', 'directory.log'], 60);
+        unlink(storage_path('logs/laravel.log'));
+        mkdir(storage_path('logs/directory.log'));
+
+        $this->assertSame([], $files->all());
+        $this->assertRejectedLog('directory.log');
+        $this->assertRejectedLog('laravel.log');
+        $this->assertFileDoesNotExist(storage_path('logs/laravel.log'));
+        $this->assertDirectoryExists(storage_path('logs/directory.log'));
+    }
+
+    public function test_daily_log_can_be_read_and_cleared_without_changing_other_files(): void
+    {
+        $name = 'payments-2026-12-15.log';
+        file_put_contents(storage_path('logs/'.$name), self::SAMPLE);
+        config([
+            'logviewer.default_log' => $name,
+            'logviewer.allow_clear' => true,
+            'logviewer.clearable_logs' => [$name],
+        ]);
+
+        $this->assertSame('Inicio', app(ReadLogsAction::class)->handle(new LogFilters())[0]['message']);
+        $this->assertTrue(app(ClearLogAction::class)->handle($name));
+        $this->assertSame('', file_get_contents(storage_path('logs/'.$name)));
+        $this->assertSame(self::SAMPLE, file_get_contents(storage_path('logs/laravel.log')));
+    }
+
+    public function test_cached_filename_replaced_by_an_external_link_is_rejected(): void
+    {
+        $files = app(LogFileService::class);
+        $path = $files->path('laravel.log');
+        $this->assertSame(['laravel.log'], $files->allowed());
+        cache()->put('logviewer.allowed_logs', ['laravel.log'], 60);
+        mkdir(storage_path('logs-other'));
+        $external = storage_path('logs-other/private.log');
+        file_put_contents($external, self::SAMPLE);
+        unlink($path);
+        $this->makeSymlink($external, $path);
+
+        $this->assertRejectedLog('laravel.log');
+        $this->assertSame([], app(LogParserService::class)->parse($path));
+        $this->assertSame(self::SAMPLE, file_get_contents($external));
+    }
+
+    public function test_broken_symlink_is_not_listed_or_created_by_clearing(): void
+    {
+        $target = storage_path('logs/gone.log');
+        touch($target);
+        $this->makeSymlink($target, storage_path('logs/link.log'));
+        unlink($target);
+
+        $this->assertRejectedLog('link.log');
+        $this->assertFileDoesNotExist($target);
+        $this->expectException(\InvalidArgumentException::class);
+        app(LogFileService::class)->path('link.log');
+    }
+
+    public function test_link_to_a_non_log_inside_the_directory_is_rejected(): void
+    {
+        $target = storage_path('logs/private.txt');
+        file_put_contents($target, self::SAMPLE);
+        $this->makeSymlink($target, storage_path('logs/alias.log'));
+        $this->assertRejectedLog('alias.log');
+        $this->assertSame(self::SAMPLE, file_get_contents($target));
+    }
+
+    public function test_internal_link_requires_permission_for_its_current_target(): void
+    {
+        $link = storage_path('logs/alias.log');
+        $this->makeSymlink(storage_path('logs/laravel.log'), $link);
+        $this->assertContains('alias.log', app(LogFileService::class)->allowed());
+        $this->actingAs(new GenericUser(['id' => 1]));
+        $this->getJson('/logs/log-viewer?log=alias.log')->assertOk()->assertJsonPath('logs.0.message', 'Inicio');
+        config(['logviewer.allow_clear' => true, 'logviewer.clearable_logs' => ['alias.log', 'laravel.log']]);
+        $this->deleteJson('/logs/clear', ['log' => 'alias.log'])->assertNoContent();
+
+        $other = storage_path('logs/other.log');
+        file_put_contents($other, self::SAMPLE);
+        unlink($link);
+        $this->makeSymlink($other, $link);
+        $this->deleteJson('/logs/clear', ['log' => 'alias.log'])->assertForbidden();
+        $this->assertSame(self::SAMPLE, file_get_contents($other));
+        $this->assertSame('', file_get_contents(storage_path('logs/laravel.log')));
+    }
+
+    public function test_storage_logs_may_be_a_link_to_another_volume(): void
+    {
+        $directory = storage_path('logs');
+        $parent = is_dir('/dev/shm') && is_writable('/dev/shm') ? '/dev/shm' : sys_get_temp_dir();
+        $target = $parent.'/logviewer-volume-'.bin2hex(random_bytes(12));
+        mkdir($target, 0700);
+        rename($directory, storage_path('original'));
+        try {
+            $this->makeSymlink($target, $directory);
+            file_put_contents($target.'/laravel.log', self::SAMPLE);
+            $this->assertSame(['laravel.log'], app(LogFileService::class)->allowed());
+            $this->assertCount(1, app(LogParserService::class)->parse($target.'/laravel.log'));
+            $this->assertSame('Inicio', app(ReadLogsAction::class)->handle(new LogFilters())[0]['message']);
+            config(['logviewer.allow_clear' => true]);
+            $this->assertTrue(app(ClearLogAction::class)->handle('laravel.log'));
+            $this->assertSame('', file_get_contents($target.'/laravel.log'));
+            $this->assertSame(self::SAMPLE, file_get_contents(storage_path('original/laravel.log')));
+        } finally {
+            if (is_link($directory)) {
+                if (PHP_OS_FAMILY === 'Windows') {
+                    rmdir($directory);
+                } else {
+                    unlink($directory);
+                }
+            }
+            (new Filesystem)->deleteDirectory($target);
+        }
+    }
+
+    public function test_multiple_hard_links_cannot_expose_an_external_log(): void
+    {
+        $external = storage_path('outside.log');
+        file_put_contents($external, self::SAMPLE);
+        $this->assertTrue(link($external, storage_path('logs/link.log')));
+        $this->assertRejectedLog('link.log');
+        $this->assertSame(self::SAMPLE, file_get_contents($external));
+    }
+
+    private function assertRejectedLog(string $name): void
+    {
+        $this->assertNotContains($name, app(LogFileService::class)->allowed());
+        $this->assertSame([], app(ReadLogsAction::class)->handle(new LogFilters(log: $name)));
+        $this->assertCannotClear($name);
+        $this->actingAs(new GenericUser(['id' => 1]));
+        $this->getJson('/logs/log-viewer?log='.rawurlencode($name))
+            ->assertUnprocessable()->assertJsonValidationErrors('log');
+        $this->delete('/logs/clear', ['log' => $name])
+            ->assertUnprocessable()->assertJsonValidationErrors('log')->assertHeaderMissing('Location');
+    }
+
+    private function assertCannotClear(string $name): void
+    {
+        config(['logviewer.allow_clear' => true, 'logviewer.clearable_logs' => [$name]]);
+        try {
+            app(ClearLogAction::class)->handle($name);
+            $this->fail('Se aceptó un archivo no válido para limpieza.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('El log no está disponible para limpieza.', $error->getMessage());
+        }
+    }
+
+    private function makeSymlink(string $target, string $link): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            if (!@symlink($target, $link)) {
+                $this->markTestSkipped('Windows no permitió crear el enlace simbólico temporal.');
+            }
+            return;
+        }
+
+        $this->assertTrue(symlink($target, $link));
     }
 }

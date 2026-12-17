@@ -84,11 +84,14 @@ class ReadLogsAction
         $logFile = $filters->log
             ?? config('logviewer.default_log');
 
-        return collect(
-            $this->parser->parse(
-                $this->files->path($logFile)
-            )
-        )
+        try {
+            $path = $this->files->path($logFile);
+        } catch (\InvalidArgumentException) {
+            // Una rotación puede retirar el archivo antes de la lectura.
+            return [];
+        }
+
+        return collect($this->parser->parse($path))
             ->map(fn($log) => $log->toArray())
             ->when(
                 $filters->level,

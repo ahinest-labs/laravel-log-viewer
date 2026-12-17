@@ -78,6 +78,8 @@ config/logviewer.php
 
 Elige el nombre de un archivo existente en `storage/logs`. El visor lo selecciona al omitir `log` y lo muestra primero en la lista.
 
+Los controladores de registro `single` y `daily` de Laravel funcionan sin cambiar la configuración del visor. Selecciona el nombre real del archivo, por ejemplo `orders.log` o `payments-2026-12-17.log`. El filtro `channel` compara el canal del encabezado de cada registro, independientemente del controlador.
+
 ### Middleware de acceso
 
 ```php
@@ -148,7 +150,7 @@ El valor predeterminado de `allow_clear` es `false`. En ese caso, una solicitud 
 ],
 ```
 
-Solo los archivos incluidos en esta lista podrán vaciarse. Usa nombres exactos con la extensión `.log`. Esta lista no restringe la lectura.
+Solo los archivos incluidos en esta lista podrán vaciarse. Usa nombres exactos con la extensión `.log`. Para un enlace simbólico interno, autoriza tanto el nombre del enlace como el destino relativo al directorio de logs. Así, cambiar el destino del enlace no permite vaciar otro log. Esta lista no restringe la lectura.
 
 ### Prefijo de rutas
 
@@ -456,10 +458,12 @@ Las pruebas usan un directorio temporal por caso y caché en memoria. Comprueban
 ## Seguridad
 
 - Restringe ambas rutas a usuarios de confianza. El middleware `auth` predeterminado exige iniciar sesión. Agrega reglas de autorización para limitar el acceso por rol o permiso. Los registros incluyen el texto completo del log y pueden exponer datos sensibles.
-- Ambas rutas validan los nombres recibidos contra los detectados en `storage/logs/*.log`. Así rechazan rutas absolutas e intentos de acceder a directorios superiores. La lista se guarda en caché durante un minuto, por lo que la validación puede tardar en reflejar los cambios de archivos.
-- Mantén el directorio de logs bajo control de la aplicación. El servicio que construye las rutas no comprueba el destino de los enlaces simbólicos. Utiliza nombres de confianza en la configuración y valida las entradas antes de invocar directamente las acciones.
+- Indica un nombre como `laravel.log`, sin punto inicial, directorio, prefijo de unidad, dos puntos ni caracteres de control. `LogFileService::path()` puede devolver una ruta para un nombre válido antes de que exista el archivo. Esa ruta no concede acceso. Ambas rutas HTTP validan los nombres explícitos contra la lista actual. La lectura directa de un archivo inexistente devuelve una lista vacía y la limpieza nunca lo crea.
+- Si el directorio falta o no se puede leer, la lista de archivos queda vacía. Si un log desaparece o lo sustituye otro archivo regular en la misma ruta durante la apertura, el visor descarta esa lectura. Actualiza la página para leer el archivo actual. La limpieza se detiene si el archivo cambia durante la apertura. Los demás fallos de entrada y salida y los cambios inesperados de identidad siguen generando errores.
+- El directorio `storage/logs` puede apuntar a otro volumen. Los enlaces simbólicos internos deben resolver a un archivo regular `.log` dentro del mismo directorio real. Se excluyen enlaces rotos, destinos externos, directorios y archivos con varios enlaces físicos. Estos últimos pueden tener otro nombre fuera del directorio autorizado.
+- La limpieza requiere permisos de lectura y escritura. El servicio abre el archivo existente sin truncarlo, compara el dispositivo y el inodo del descriptor abierto con los del archivo en disco y luego trunca ese descriptor. Mantén bajo control de confianza el directorio, sus padres y los enlaces. PHP no permite resolver y abrir la ruta de forma atómica en todas las plataformas y el visor excluye archivos si el sistema de archivos informa un inodo igual a cero.
 - El analizador carga el archivo completo en memoria antes de filtrar. Rota los logs grandes para limitar el consumo de memoria.
-- Para Laravel 10, la CI permite resolver `laravel/framework` 10.50.5 y `nesbot/carbon` 2.73.0. Para Laravel 11, permite `laravel/framework` 11.57.2. Estas excepciones mantienen visibles los avisos de auditoría y solo se aplican en esos trabajos de CI. Superar las pruebas no demuestra que estas versiones estén libres de vulnerabilidades. Usa preferentemente una [versión con soporte de seguridad](https://laravel.com/docs/13.x/releases#support-policy).
+- Solo los trabajos de CI de Laravel 10 y 11 permiten identificadores concretos de avisos de `laravel/framework` durante la resolución de dependencias. Laravel 10 también requiere excepciones para `nesbot/carbon`. Estos avisos siguen visibles en la auditoría. Superar las pruebas no demuestra que estas versiones estén libres de vulnerabilidades. Usa preferentemente una [versión con soporte de seguridad](https://laravel.com/docs/13.x/releases#support-policy).
 - Comunica posibles vulnerabilidades en privado al [autor del paquete](mailto:devvillegas@proton.me). Elimina las credenciales y los datos sensibles de los ejemplos.
 
 ## Hoja de ruta

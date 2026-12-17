@@ -78,6 +78,8 @@ config/logviewer.php
 
 Choose an existing filename in `storage/logs`. The viewer selects it when `log` is omitted and lists it first.
 
+Laravel's `single` and `daily` drivers work without changes to the viewer configuration. Select the actual filename, such as `orders.log` or `payments-2026-12-17.log`. The `channel` filter matches the channel in the entry header, independently of the driver.
+
 ### Read middleware
 
 ```php
@@ -148,7 +150,7 @@ The clear route has its own middleware list. It does not inherit the read permis
 ],
 ```
 
-Only listed filenames can be cleared. Use exact names, including the `.log` extension. This list does not restrict reading.
+Only listed filenames can be cleared. Use exact names, including the `.log` extension. For an internal symbolic link, authorize both the link name and its target relative to the log directory. This prevents a redirected link from clearing another log. This list does not restrict reading.
 
 ### Route prefix
 
@@ -456,10 +458,12 @@ The tests use a temporary directory per case and an in-memory cache. They cover 
 ## Security
 
 - Restrict both routes to trusted users. The default `auth` middleware requires sign-in. Add authorization rules to limit access by role or permission. Entries include the full log text and may expose sensitive data.
-- Both routes validate supplied filenames against names discovered in `storage/logs/*.log`. This rejects absolute paths and directory traversal. The list is cached for one minute, so file changes may take time to appear in validation.
-- Keep the log directory under application control. The path builder does not check symbolic link targets. Use trusted filenames in configuration and validate input before calling actions directly.
+- Supply a filename such as `laravel.log`, without a leading dot, directory, drive prefix, colon or control characters. `LogFileService::path()` can return a path for a valid name before the file exists. It grants no access. Both routes validate explicit names against the current list. Direct reads of missing files return no entries and clearing never creates them.
+- If the directory is absent or unreadable, the file list is empty. If a log disappears or a different regular file replaces it at the same path during opening, the viewer discards that read. Refresh to read the current file. Clearing stops if the file changes during opening. Other I/O errors and unexpected identity changes still raise errors.
+- The directory `storage/logs` may point to another volume. A symbolic link inside it must resolve to a regular `.log` file under the same real directory. Broken links, external targets, directories and files with multiple hard links are excluded. The latter can have another name outside the authorized directory.
+- Clearing requires read and write access. The service opens the existing file without truncating it, compares the device and inode of the open handle with the file on disk and then truncates that handle. Keep the directory, its parents and links under trusted control. PHP cannot make path resolution and opening atomic across platforms, and the viewer excludes files whose filesystem reports an inode of zero.
 - The parser loads the entire file into memory before filtering. Rotate large logs to limit memory use.
-- For Laravel 10, CI allows `laravel/framework` 10.50.5 and `nesbot/carbon` 2.73.0 during dependency resolution. For Laravel 11, it allows `laravel/framework` 11.57.2. These exceptions keep audit warnings visible and apply only to those CI jobs. Passing tests do not establish that these versions are free of vulnerabilities. Prefer a [release with security support](https://laravel.com/docs/13.x/releases#support-policy).
+- Only the Laravel 10 and 11 CI jobs allow specific advisory IDs for `laravel/framework` during dependency resolution. Laravel 10 also requires exceptions for `nesbot/carbon`. These advisories remain visible in audits. Passing tests do not establish that these versions are free of vulnerabilities. Prefer a [release with security support](https://laravel.com/docs/13.x/releases#support-policy).
 - Report suspected vulnerabilities privately to the [package author](mailto:devvillegas@proton.me). Remove credentials and sensitive log data from examples.
 
 ## Roadmap
